@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>REP FORGE — Body Tracking Workout</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tensorflow/4.10.0/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&family=Barlow+Condensed:wght@300;400;700;900&display=swap');
+
+  :root {
+    --bg: #0a0a0a;
+    --panel: #111111;
+    --border: #1e1e1e;
+    --accent: #e8ff47;
+    --accent2: #ff4747;
+    --accent3: #47c9ff;
+    --text: #f0f0f0;
+    --muted: #555;
+    --squat: #e8ff47;
+    --pushup: #ff4747;
+    --pullup: #47c9ff;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Barlow Condensed', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* NOISE OVERLAY */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 1000; opacity: 0.4;
+  }
+
+  /* HEADER */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 32px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 2rem; letter-spacing: 4px;
+    color: var(--accent);
+  }
+  .logo span { color: var(--text); }
+  .status-pill {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem; letter-spacing: 2px;
+    padding: 5px 14px; border-radius: 2px;
+    border: 1px solid var(--muted);
+    color: var(--muted);
+    text-transform: uppercase;
+    transition: all 0.3s;
+  }
+  .status-pill.active { border-color: var(--accent); color: var(--accent); }
+
+  /* SCREENS */
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  /* ====== INTRO SCREEN ====== */
+  #intro {
+    min-height: calc(100vh - 65px);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 40px 20px;
+    position: relative;
+  }
+  #intro.active { display: flex; }
+
+  .intro-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 2px; margin-bottom: 60px;
+    width: 100%; max-width: 900px;
+  }
+  .exercise-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 40px 30px;
+    text-align: center;
+    position: relative; overflow: hidden;
+    transition: transform 0.2s;
+  }
+  .exercise-card:hover { transform: translateY(-3px); }
+  .exercise-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  }
+  .exercise-card.squat::before { background: var(--squat); }
+  .exercise-card.pushup::before { background: var(--pushup); }
+  .exercise-card.pullup::before { background: var(--pullup); }
+  .card-number {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 5rem; line-height: 1;
+    margin-bottom: 8px;
+  }
+  .squat .card-number { color: var(--squat); }
+  .pushup .card-number { color: var(--pushup); }
+  .pullup .card-number { color: var(--pullup); }
+  .card-label {
+    font-size: 1.1rem; letter-spacing: 4px;
+    font-weight: 700; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .card-icon { font-size: 2.5rem; margin-bottom: 12px; }
+
+  .intro-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: clamp(3rem, 8vw, 6rem);
+    letter-spacing: 6px; text-align: center;
+    line-height: 1; margin-bottom: 20px;
+  }
+  .intro-title span { color: var(--accent); }
+  .intro-sub {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8rem; color: var(--muted);
+    letter-spacing: 3px; text-align: center;
+    margin-bottom: 50px; text-transform: uppercase;
+  }
+
+  .start-btn {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.6rem; letter-spacing: 5px;
+    padding: 18px 70px;
+    background: var(--accent); color: #000;
+    border: none; cursor: pointer;
+    clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+    transition: all 0.2s;
+  }
+  .start-btn:hover { background: #fff; transform: scale(1.04); }
+
+  .warning-box {
+    margin-top: 30px;
+    border: 1px solid #2a2a00;
+    background: #111100;
+    padding: 16px 24px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem; color: #777;
+    max-width: 600px; text-align: center; line-height: 1.7;
+  }
+  .warning-box strong { color: var(--accent); }
+
+  /* ====== WORKOUT SCREEN ====== */
+  #workout { display: none; }
+  #workout.active { display: grid; grid-template-columns: 340px 1fr; min-height: calc(100vh - 65px); }
+
+  /* LEFT PANEL */
+  .left-panel {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    padding: 0;
+    overflow-y: auto;
+  }
+
+  .current-exercise {
+    padding: 28px 24px;
+    border-bottom: 1px solid var(--border);
+    background: #0d0d0d;
+  }
+  .ex-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 3px;
+    color: var(--muted); text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .ex-name {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 2.8rem; letter-spacing: 3px;
+    line-height: 1;
+  }
+  .ex-name.squat { color: var(--squat); }
+  .ex-name.pushup { color: var(--pushup); }
+  .ex-name.pullup { color: var(--pullup); }
+
+  /* BIG REP COUNTER */
+  .rep-display {
+    padding: 32px 24px;
+    border-bottom: 1px solid var(--border);
+    text-align: center;
+    position: relative;
+  }
+  .rep-fraction {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 7rem; line-height: 1;
+    display: flex; align-items: flex-end;
+    justify-content: center; gap: 4px;
+  }
+  .rep-current { color: var(--accent); }
+  .rep-sep { color: var(--muted); font-size: 4rem; margin-bottom: 8px; }
+  .rep-total { color: var(--muted); }
+  .rep-word {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem; letter-spacing: 4px;
+    color: var(--muted); margin-top: 4px;
+    text-transform: uppercase;
+  }
+
+  /* Progress bar */
+  .progress-wrap {
+    padding: 0 24px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .prog-bar-bg {
+    height: 6px; background: #1a1a1a;
+    margin-bottom: 8px;
+  }
+  .prog-bar-fill {
+    height: 100%; width: 0%;
+    background: var(--accent);
+    transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .prog-bar-fill.pushup { background: var(--pushup); }
+  .prog-bar-fill.pullup { background: var(--pullup); }
+  .prog-pct {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem; color: var(--muted);
+  }
+
+  /* Phase indicator */
+  .phase-box {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .phase-label-sm {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 2px;
+    color: var(--muted); text-transform: uppercase; margin-bottom: 8px;
+  }
+  .phase-indicators { display: flex; gap: 8px; }
+  .phase-dot {
+    flex: 1; height: 32px;
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 1px;
+    color: var(--muted); text-transform: uppercase;
+    transition: all 0.3s;
+  }
+  .phase-dot.active-up { border-color: var(--pushup); color: var(--pushup); background: #1a0000; }
+  .phase-dot.active-down { border-color: var(--accent3); color: var(--accent3); background: #001a1a; }
+  .phase-dot.active-mid { border-color: var(--accent); color: var(--accent); background: #1a1a00; }
+
+  /* All exercises list */
+  .exercises-list { padding: 20px 24px; flex: 1; }
+  .exercises-list-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 3px;
+    color: var(--muted); text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+  .ex-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 0; border-bottom: 1px solid var(--border);
+    opacity: 0.4; transition: all 0.3s;
+  }
+  .ex-row.active-ex { opacity: 1; }
+  .ex-row.done-ex { opacity: 0.6; }
+  .ex-row-name {
+    font-size: 1rem; font-weight: 700;
+    letter-spacing: 2px; text-transform: uppercase;
+  }
+  .ex-row.done-ex .ex-row-name { text-decoration: line-through; }
+  .ex-row-count {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8rem; color: var(--muted);
+  }
+
+  /* Feedback */
+  .feedback-area {
+    padding: 16px 24px;
+    min-height: 60px;
+    border-top: 1px solid var(--border);
+  }
+  .feedback-msg {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem; letter-spacing: 1px;
+    color: var(--accent); line-height: 1.6;
+  }
+  .feedback-msg.warn { color: var(--accent2); }
+  .feedback-msg.info { color: var(--accent3); }
+
+  /* RIGHT PANEL — Camera */
+  .right-panel {
+    position: relative; background: #050505;
+    display: flex; flex-direction: column;
+  }
+  .camera-container {
+    flex: 1; position: relative;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 0;
+  }
+
+  #videoEl {
+    position: absolute;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #skeletonCanvas {
+    position: absolute;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    transform: scaleX(-1);
+  }
+
+  /* Camera UI overlays */
+  .cam-overlay-tl {
+    position: absolute; top: 20px; left: 20px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 2px;
+    color: rgba(255,255,255,0.4); text-transform: uppercase;
+    pointer-events: none;
+  }
+  .cam-overlay-tr {
+    position: absolute; top: 20px; right: 20px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; letter-spacing: 2px;
+    color: rgba(255,255,255,0.4); text-transform: uppercase;
+    pointer-events: none;
+  }
+  .rec-dot {
+    display: inline-block; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--accent2);
+    margin-right: 6px; animation: blink 1s infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  .no-camera-msg {
+    text-align: center; padding: 40px;
+    font-family: 'IBM Plex Mono', monospace;
+    color: var(--muted); font-size: 0.85rem; line-height: 2;
+  }
+
+  /* REP FLASH */
+  .rep-flash {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none; z-index: 10;
+    opacity: 0;
+  }
+  .rep-flash.show {
+    animation: flashAnim 0.5s forwards;
+  }
+  @keyframes flashAnim {
+    0%  { opacity: 1; transform: scale(1); }
+    100%{ opacity: 0; transform: scale(1.3); }
+  }
+  .flash-number {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 12rem; color: rgba(232,255,71,0.5);
+    text-shadow: 0 0 60px rgba(232,255,71,0.8);
+  }
+
+  /* Camera loading */
+  .cam-loading {
+    position: absolute; inset: 0;
+    background: #050505;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 20px; z-index: 20;
+  }
+  .loading-spinner {
+    width: 48px; height: 48px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem; letter-spacing: 3px;
+    color: var(--muted); text-transform: uppercase;
+  }
+
+  /* ====== COMPLETE SCREEN ====== */
+  #complete { display: none; }
+  #complete.active {
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    min-height: calc(100vh - 65px);
+    padding: 40px 20px;
+  }
+  .complete-title {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: clamp(4rem, 10vw, 8rem);
+    letter-spacing: 8px; color: var(--accent);
+    text-align: center; line-height: 1;
+    margin-bottom: 16px;
+  }
+  .complete-sub {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8rem; letter-spacing: 4px;
+    color: var(--muted); margin-bottom: 60px;
+    text-transform: uppercase;
+  }
+  .complete-stats {
+    display: flex; gap: 2px; margin-bottom: 60px;
+  }
+  .stat-card {
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 40px 50px; text-align: center;
+  }
+  .stat-num {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 4rem; color: var(--accent);
+  }
+  .stat-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem; color: var(--muted);
+    letter-spacing: 3px; text-transform: uppercase;
+    margin-top: 6px;
+  }
+  .restart-btn {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 1.4rem; letter-spacing: 5px;
+    padding: 16px 60px;
+    background: transparent; color: var(--accent);
+    border: 1px solid var(--accent); cursor: pointer;
+    transition: all 0.2s; text-transform: uppercase;
+  }
+  .restart-btn:hover { background: var(--accent); color: #000; }
+
+  /* Scanline effect on camera */
+  .scanlines {
+    position: absolute; inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.05) 2px,
+      rgba(0,0,0,0.05) 4px
+    );
+    pointer-events: none; z-index: 5;
+  }
+
+  /* Corner brackets */
+  .corner-brackets {
+    position: absolute; inset: 20px;
+    pointer-events: none; z-index: 6;
+  }
+  .corner-brackets::before,
+  .corner-brackets::after,
+  .corner-brackets span::before,
+  .corner-brackets span::after {
+    content: '';
+    position: absolute;
+    width: 30px; height: 30px;
+  }
+  .corner-brackets::before {
+    top: 0; left: 0;
+    border-top: 2px solid rgba(232,255,71,0.4);
+    border-left: 2px solid rgba(232,255,71,0.4);
+  }
+  .corner-brackets::after {
+    top: 0; right: 0;
+    border-top: 2px solid rgba(232,255,71,0.4);
+    border-right: 2px solid rgba(232,255,71,0.4);
+  }
+  .corner-brackets span::before {
+    bottom: 0; left: 0;
+    border-bottom: 2px solid rgba(232,255,71,0.4);
+    border-left: 2px solid rgba(232,255,71,0.4);
+  }
+  .corner-brackets span::after {
+    bottom: 0; right: 0;
+    border-bottom: 2px solid rgba(232,255,71,0.4);
+    border-right: 2px solid rgba(232,255,71,0.4);
+  }
+
+  /* Confidence meter */
+  .confidence-bar {
+    position: absolute; bottom: 16px; right: 20px;
+    display: flex; align-items: center; gap: 8px;
+    z-index: 10; pointer-events: none;
+  }
+  .conf-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.6rem; letter-spacing: 2px;
+    color: rgba(255,255,255,0.3);
+  }
+  .conf-dots { display: flex; gap: 3px; }
+  .conf-dot {
+    width: 6px; height: 6px;
+    background: var(--muted); border-radius: 1px;
+    transition: background 0.3s;
+  }
+  .conf-dot.lit { background: var(--accent); }
+
+  @media (max-width: 768px) {
+    #workout.active { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .left-panel { max-height: 320px; }
+    .camera-container { min-height: 350px; }
+    .intro-grid { grid-template-columns: 1fr; max-width: 300px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">REP<span>FORGE</span></div>
+  <div class="status-pill" id="statusPill">STANDBY</div>
+</header>
+
+<!-- INTRO SCREEN -->
+<div id="intro" class="screen active">
+  <h1 class="intro-title">COMPLETE THE<br><span>GAUNTLET</span></h1>
+  <p class="intro-sub">// Camera-tracked body detection — no shortcuts //</p>
+
+  <div class="intro-grid">
+    <div class="exercise-card squat">
+      <div class="card-icon">🦵</div>
+      <div class="card-number">100</div>
+      <div class="card-label">Squats</div>
+    </div>
+    <div class="exercise-card pushup">
+      <div class="card-icon">💪</div>
+      <div class="card-number">50</div>
+      <div class="card-label">Push-Ups</div>
+    </div>
+    <div class="exercise-card pullup">
+      <div class="card-icon">🔝</div>
+      <div class="card-number">50</div>
+      <div class="card-label">Pull-Ups</div>
+    </div>
+  </div>
+
+  <button class="start-btn" onclick="startWorkout()">INITIATE TRAINING</button>
+
+  <div class="warning-box">
+    <strong>CAMERA REQUIRED</strong> — This app uses your webcam + AI pose detection to count reps in real time.<br>
+    Position yourself so your full body is visible. Good lighting improves accuracy.<br>
+    Consult a physician before starting any exercise program.
+  </div>
+</div>
+
+<!-- WORKOUT SCREEN -->
+<div id="workout" class="screen">
+
+  <!-- Left Panel -->
+  <div class="left-panel">
+    <div class="current-exercise">
+      <div class="ex-label">// current exercise</div>
+      <div class="ex-name squat" id="exName">SQUAT</div>
+    </div>
+
+    <div class="rep-display">
+      <div class="rep-fraction">
+        <span class="rep-current" id="repCurrent">0</span>
+        <span class="rep-sep">/</span>
+        <span class="rep-total" id="repTotal">100</span>
+      </div>
+      <div class="rep-word">REPS COMPLETED</div>
+    </div>
+
+    <div class="progress-wrap">
+      <div class="prog-bar-bg">
+        <div class="prog-bar-fill" id="progFill"></div>
+      </div>
+      <div class="prog-pct" id="progPct">0% complete</div>
+    </div>
+
+    <div class="phase-box">
+      <div class="phase-label-sm">// motion phase</div>
+      <div class="phase-indicators">
+        <div class="phase-dot" id="phaseUp">UP</div>
+        <div class="phase-dot active-mid" id="phaseMid">READY</div>
+        <div class="phase-dot" id="phaseDown">DOWN</div>
+      </div>
+    </div>
+
+    <div class="exercises-list">
+      <div class="exercises-list-label">// workout queue</div>
+      <div class="ex-row active-ex" id="rowSquat">
+        <span class="ex-row-name" style="color:var(--squat)">Squats</span>
+        <span class="ex-row-count" id="countSquat">0 / 100</span>
+      </div>
+      <div class="ex-row" id="rowPushup">
+        <span class="ex-row-name" style="color:var(--pushup)">Push-Ups</span>
+        <span class="ex-row-count" id="countPushup">0 / 50</span>
+      </div>
+      <div class="ex-row" id="rowPullup">
+        <span class="ex-row-name" style="color:var(--pullup)">Pull-Ups</span>
+        <span class="ex-row-count" id="countPullup">0 / 50</span>
+      </div>
+    </div>
+
+    <div class="feedback-area">
+      <div class="feedback-msg info" id="feedbackMsg">Initializing pose detection...</div>
+    </div>
+  </div>
+
+  <!-- Right Panel — Camera -->
+  <div class="right-panel">
+    <div class="camera-container">
+      <video id="videoEl" autoplay muted playsinline></video>
+      <canvas id="skeletonCanvas"></canvas>
+      <div class="scanlines"></div>
+      <div class="corner-brackets"><span></span></div>
+
+      <div class="cam-overlay-tl">
+        <span class="rec-dot"></span>LIVE TRACKING
+      </div>
+      <div class="cam-overlay-tr" id="fpsCounter">— fps</div>
+
+      <div class="rep-flash" id="repFlash">
+        <span class="flash-number" id="flashNum">1</span>
+      </div>
+
+      <div class="confidence-bar">
+        <span class="conf-label">SIGNAL</span>
+        <div class="conf-dots" id="confDots">
+          <div class="conf-dot" id="cd1"></div>
+          <div class="conf-dot" id="cd2"></div>
+          <div class="conf-dot" id="cd3"></div>
+          <div class="conf-dot" id="cd4"></div>
+          <div class="conf-dot" id="cd5"></div>
+        </div>
+      </div>
+
+      <div class="cam-loading" id="camLoading">
+        <div class="loading-spinner"></div>
+        <div class="loading-text" id="loadingText">Starting camera...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- COMPLETE SCREEN -->
+<div id="complete" class="screen">
+  <div class="complete-title">GAUNTLET<br>COMPLETE</div>
+  <div class="complete-sub">// Every rep tracked. No shortcuts. //</div>
+  <div class="complete-stats">
+    <div class="stat-card">
+      <div class="stat-num">100</div>
+      <div class="stat-label">Squats</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">50</div>
+      <div class="stat-label">Push-Ups</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">50</div>
+      <div class="stat-label">Pull-Ups</div>
+    </div>
+  </div>
+  <button class="restart-btn" onclick="restartWorkout()">FORGE AGAIN</button>
+</div>
+
+<script>
+// ============================================================
+//  REP FORGE — Pose-Detection Workout Tracker
+//  Uses TF.js MoveNet to track keypoints and count reps
+// ============================================================
+
+const EXERCISES = [
+  { id: 'squat',  label: 'SQUAT',    target: 100, cls: 'squat'  },
+  { id: 'pushup', label: 'PUSH-UP',  target: 50,  cls: 'pushup' },
+  { id: 'pullup', label: 'PULL-UP',  target: 50,  cls: 'pullup' },
+];
+
+let detector = null;
+let currentExIdx = 0;
+let counts = { squat: 0, pushup: 0, pullup: 0 };
+let phase = 'neutral'; // 'neutral' | 'down' | 'up'
+let isDown = false;
+let animFrameId = null;
+let lastFrameTime = performance.now();
+let frameCount = 0;
+let poseConfidence = 0;
+let workoutStartTime = null;
+let feedbackTimeout = null;
+
+const video   = document.getElementById('videoEl');
+const canvas  = document.getElementById('skeletonCanvas');
+const ctx     = canvas.getContext('2d');
+
+// ----- CONNECTIONS FOR SKELETON -----
+const CONNECTIONS = [
+  [0,1],[0,2],[1,3],[2,4],       // face
+  [5,6],                          // shoulders
+  [5,7],[7,9],[6,8],[8,10],      // arms
+  [5,11],[6,12],[11,12],          // torso
+  [11,13],[13,15],[12,14],[14,16] // legs
+];
+
+const KEYPOINT_COLOR = { squat:'#e8ff47', pushup:'#ff4747', pullup:'#47c9ff' };
+
+async function startWorkout() {
+  showScreen('workout');
+  document.getElementById('statusPill').textContent = 'LOADING AI';
+  document.getElementById('statusPill').classList.add('active');
+
+  try {
+    setLoadingText('Requesting camera...');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    video.srcObject = stream;
+    await new Promise(r => video.onloadedmetadata = r);
+    await video.play();
+
+    setLoadingText('Loading pose model...');
+    await tf.ready();
+    detector = await poseDetection.createDetector(
+      poseDetection.SupportedModels.MoveNet,
+      { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
+    );
+
+    document.getElementById('camLoading').style.display = 'none';
+    document.getElementById('statusPill').textContent = 'TRACKING';
+    workoutStartTime = Date.now();
+    setFeedback('Position your full body in frame. Starting with SQUATS.', 'info');
+    resizeCanvas();
+    loop();
+  } catch(e) {
+    setLoadingText('Camera error: ' + e.message);
+    setFeedback('Camera access denied. Allow camera and refresh.', 'warn');
+    console.error(e);
+  }
+}
+
+function setLoadingText(t) {
+  document.getElementById('loadingText').textContent = t;
+}
+
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width  = rect.width;
+  canvas.height = rect.height;
+}
+
+window.addEventListener('resize', resizeCanvas);
+
+// ============================================================
+//  MAIN LOOP
+// ============================================================
+async function loop() {
+  if (!detector || !video.videoWidth) {
+    animFrameId = requestAnimationFrame(loop);
+    return;
+  }
+
+  // FPS counter
+  frameCount++;
+  const now = performance.now();
+  if (now - lastFrameTime > 1000) {
+    document.getElementById('fpsCounter').textContent = frameCount + ' fps';
+    frameCount = 0;
+    lastFrameTime = now;
+  }
+
+  try {
+    const poses = await detector.estimatePoses(video);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (poses.length > 0) {
+      const pose = poses[0];
+      const kps  = pose.keypoints;
+
+      // Compute average confidence
+      const validKps = kps.filter(k => k.score > 0.3);
+      poseConfidence = validKps.length / kps.length;
+      updateConfidenceDots(poseConfidence);
+
+      drawSkeleton(kps);
+      drawKeypoints(kps);
+
+      if (poseConfidence > 0.35) {
+        processExercise(kps);
+      } else {
+        setFeedback('Move into frame — full body needed for tracking.', 'warn');
+      }
+    } else {
+      updateConfidenceDots(0);
+      setFeedback('No body detected. Step into the camera view.', 'warn');
+    }
+  } catch(e) { /* frame error, skip */ }
+
+  animFrameId = requestAnimationFrame(loop);
+}
+
+// ============================================================
+//  EXERCISE DETECTION
+// ============================================================
+function processExercise(kps) {
+  const ex = EXERCISES[currentExIdx];
+  if (ex.id === 'squat')  detectSquat(kps);
+  else if (ex.id === 'pushup') detectPushup(kps);
+  else if (ex.id === 'pullup') detectPullup(kps);
+}
+
+function getKP(kps, name) {
+  return kps.find(k => k.name === name);
+}
+function y(kp) { return kp ? kp.y : null; }
+function x(kp) { return kp ? kp.x : null; }
+function ok(kp, thresh=0.25) { return kp && kp.score > thresh; }
+
+function angle(a, b, c) {
+  // angle at point b
+  if (!a || !b || !c) return null;
+  const ab = { x: a.x - b.x, y: a.y - b.y };
+  const cb = { x: c.x - b.x, y: c.y - b.y };
+  const dot = ab.x*cb.x + ab.y*cb.y;
+  const magAB = Math.sqrt(ab.x**2 + ab.y**2);
+  const magCB = Math.sqrt(cb.x**2 + cb.y**2);
+  if (magAB === 0 || magCB === 0) return null;
+  return Math.acos(Math.max(-1, Math.min(1, dot / (magAB*magCB)))) * 180 / Math.PI;
+}
+
+// --- SQUAT DETECTION ---
+// Uses knee angle: <120° = down, >155° = up
+function detectSquat(kps) {
+  const lHip   = getKP(kps, 'left_hip');
+  const lKnee  = getKP(kps, 'left_knee');
+  const lAnkle = getKP(kps, 'left_ankle');
+  const rHip   = getKP(kps, 'right_hip');
+  const rKnee  = getKP(kps, 'right_knee');
+  const rAnkle = getKP(kps, 'right_ankle');
+
+  let kneeAngle = null;
+  if (ok(lHip) && ok(lKnee) && ok(lAnkle)) kneeAngle = angle(lHip, lKnee, lAnkle);
+  else if (ok(rHip) && ok(rKnee) && ok(rAnkle)) kneeAngle = angle(rHip, rKnee, rAnkle);
+
+  if (kneeAngle === null) {
+    setFeedback('Point legs at camera — need to see hips, knees & ankles for squats.', 'warn');
+    return;
+  }
+
+  if (kneeAngle < 115 && !isDown) {
+    isDown = true;
+    setPhase('down');
+    setFeedback('Good depth! Drive back up.', 'info');
+  } else if (kneeAngle > 158 && isDown) {
+    isDown = false;
+    setPhase('up');
+    addRep('squat');
+  } else if (!isDown && kneeAngle > 158) {
+    setPhase('neutral');
+    if (counts.squat < EXERCISES[0].target)
+      setFeedback('Bend your knees to start the squat — go to 90°.', 'info');
+  }
+}
+
+// --- PUSH-UP DETECTION ---
+// Uses elbow angle: <100° = down, >155° = up; body should be horizontal
+function detectPushup(kps) {
+  const lShoulder = getKP(kps, 'left_shoulder');
+  const lElbow    = getKP(kps, 'left_elbow');
+  const lWrist    = getKP(kps, 'left_wrist');
+  const rShoulder = getKP(kps, 'right_shoulder');
+  const rElbow    = getKP(kps, 'right_elbow');
+  const rWrist    = getKP(kps, 'right_wrist');
+
+  let elbowAngle = null;
+  if (ok(lShoulder) && ok(lElbow) && ok(lWrist)) elbowAngle = angle(lShoulder, lElbow, lWrist);
+  else if (ok(rShoulder) && ok(rElbow) && ok(rWrist)) elbowAngle = angle(rShoulder, rElbow, rWrist);
+
+  if (elbowAngle === null) {
+    setFeedback('Lay facing the camera side-on — need to see arms for push-ups.', 'warn');
+    return;
+  }
+
+  if (elbowAngle < 100 && !isDown) {
+    isDown = true;
+    setPhase('down');
+    setFeedback('Chest near floor! Push back up.', 'info');
+  } else if (elbowAngle > 155 && isDown) {
+    isDown = false;
+    setPhase('up');
+    addRep('pushup');
+  } else if (!isDown && elbowAngle > 155) {
+    setPhase('neutral');
+    if (counts.pushup < EXERCISES[1].target)
+      setFeedback('Lower your chest — bend elbows to 90°+ for a full push-up.', 'info');
+  }
+}
+
+// --- PULL-UP DETECTION ---
+// Tracks wrist vs shoulder height: wrists above shoulders + chin above wrists = UP
+function detectPullup(kps) {
+  const lShoulder = getKP(kps, 'left_shoulder');
+  const rShoulder = getKP(kps, 'right_shoulder');
+  const lWrist    = getKP(kps, 'left_wrist');
+  const rWrist    = getKP(kps, 'right_wrist');
+  const lElbow    = getKP(kps, 'left_elbow');
+  const rElbow    = getKP(kps, 'right_elbow');
+  const nose      = getKP(kps, 'nose');
+
+  const shoulderY = (ok(lShoulder) && ok(rShoulder))
+    ? (lShoulder.y + rShoulder.y) / 2
+    : (ok(lShoulder) ? lShoulder.y : ok(rShoulder) ? rShoulder.y : null);
+
+  const elbowAngle_l = ok(lShoulder) && ok(lElbow) && ok(lWrist) ? angle(lShoulder, lElbow, lWrist) : null;
+  const elbowAngle_r = ok(rShoulder) && ok(rElbow) && ok(rWrist) ? angle(rShoulder, rElbow, rWrist) : null;
+  const elbowAng = elbowAngle_l ?? elbowAngle_r;
+
+  if (shoulderY === null || elbowAng === null) {
+    setFeedback('Face camera — arms overhead on a bar. Need to see upper body.', 'warn');
+    return;
+  }
+
+  // Down position: arms extended (elbow angle > 155°)
+  // Up position: elbow angle < 100° (chin near or above bar wrist height)
+  if (elbowAng > 155 && !isDown) {
+    isDown = true;
+    setPhase('down');
+    setFeedback('Arms extended. Pull your chin up above the bar!', 'info');
+  } else if (elbowAng < 100 && isDown) {
+    isDown = false;
+    setPhase('up');
+    addRep('pullup');
+  } else if (!isDown && elbowAng > 155) {
+    setPhase('neutral');
+    if (counts.pullup < EXERCISES[2].target)
+      setFeedback('Hang on the bar and pull up — chin over the bar.', 'info');
+  }
+}
+
+// ============================================================
+//  REP COUNTING & STATE
+// ============================================================
+function addRep(exId) {
+  counts[exId]++;
+  const ex = EXERCISES.find(e => e.id === exId);
+  const cnt = counts[exId];
+
+  // Update UI
+  document.getElementById('repCurrent').textContent = cnt;
+  document.getElementById('count' + cap(exId)).textContent = cnt + ' / ' + ex.target;
+  const pct = Math.round((cnt / ex.target) * 100);
+  document.getElementById('progFill').style.width = pct + '%';
+  document.getElementById('progPct').textContent = pct + '% complete';
+
+  // Flash animation
+  showFlash(cnt);
+  setFeedback('REP ' + cnt + ' — keep going!', '');
+  setPhase('up');
+
+  if (cnt >= ex.target) {
+    finishExercise();
+  }
+}
+
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function finishExercise() {
+  // Mark done
+  const ex = EXERCISES[currentExIdx];
+  const row = document.getElementById('row' + cap(ex.id));
+  row.classList.remove('active-ex');
+  row.classList.add('done-ex');
+
+  currentExIdx++;
+  isDown = false;
+  phase = 'neutral';
+
+  if (currentExIdx >= EXERCISES.length) {
+    // ALL DONE
+    setTimeout(() => showScreen('complete'), 1200);
+    document.getElementById('statusPill').textContent = 'COMPLETE';
+    return;
+  }
+
+  const next = EXERCISES[currentExIdx];
+  updateExerciseUI(next);
+  setFeedback('🔥 ' + ex.label + ' DONE! Next: ' + next.label, 'info');
+}
+
+function updateExerciseUI(ex) {
+  const nameEl = document.getElementById('exName');
+  nameEl.textContent = ex.label;
+  nameEl.className = 'ex-name ' + ex.cls;
+
+  document.getElementById('repCurrent').textContent = counts[ex.id];
+  document.getElementById('repTotal').textContent   = ex.target;
+
+  const fill = document.getElementById('progFill');
+  fill.className = 'prog-bar-fill ' + ex.cls;
+  const pct = Math.round((counts[ex.id] / ex.target) * 100);
+  fill.style.width = pct + '%';
+  document.getElementById('progPct').textContent = pct + '% complete';
+
+  const row = document.getElementById('row' + cap(ex.id));
+  row.classList.add('active-ex');
+}
+
+// ============================================================
+//  DRAWING
+// ============================================================
+function drawSkeleton(kps) {
+  const color = KEYPOINT_COLOR[EXERCISES[currentExIdx]?.id] || '#e8ff47';
+  const scaleX = canvas.width  / video.videoWidth;
+  const scaleY = canvas.height / video.videoHeight;
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.7;
+
+  for (const [i, j] of CONNECTIONS) {
+    const a = kps[i], b = kps[j];
+    if (!a || !b || a.score < 0.3 || b.score < 0.3) continue;
+    ctx.beginPath();
+    ctx.moveTo(a.x * scaleX, a.y * scaleY);
+    ctx.lineTo(b.x * scaleX, b.y * scaleY);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawKeypoints(kps) {
+  const color = KEYPOINT_COLOR[EXERCISES[currentExIdx]?.id] || '#e8ff47';
+  const scaleX = canvas.width  / video.videoWidth;
+  const scaleY = canvas.height / video.videoHeight;
+
+  for (const kp of kps) {
+    if (kp.score < 0.3) continue;
+    const px = kp.x * scaleX, py = kp.y * scaleY;
+    // Outer glow
+    ctx.beginPath();
+    ctx.arc(px, py, 7, 0, Math.PI * 2);
+    ctx.fillStyle = color + '30';
+    ctx.fill();
+    // Inner dot
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+}
+
+// ============================================================
+//  UI HELPERS
+// ============================================================
+function setPhase(p) {
+  phase = p;
+  document.getElementById('phaseUp').className   = 'phase-dot' + (p==='up'   ? ' active-up'  : '');
+  document.getElementById('phaseMid').className  = 'phase-dot' + (p==='neutral' ? ' active-mid' : '');
+  document.getElementById('phaseDown').className = 'phase-dot' + (p==='down' ? ' active-down' : '');
+}
+
+function setFeedback(msg, type) {
+  clearTimeout(feedbackTimeout);
+  const el = document.getElementById('feedbackMsg');
+  el.textContent = msg;
+  el.className = 'feedback-msg' + (type ? ' ' + type : '');
+}
+
+function showFlash(num) {
+  const fl = document.getElementById('repFlash');
+  document.getElementById('flashNum').textContent = num;
+  fl.classList.remove('show');
+  void fl.offsetWidth;
+  fl.classList.add('show');
+}
+
+function updateConfidenceDots(conf) {
+  const lit = Math.round(conf * 5);
+  for (let i = 1; i <= 5; i++) {
+    document.getElementById('cd' + i).classList.toggle('lit', i <= lit);
+  }
+}
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => {
+    s.classList.remove('active');
+    s.style.display = 'none';
+  });
+  const el = document.getElementById(id);
+  el.style.display = '';
+  requestAnimationFrame(() => el.classList.add('active'));
+}
+
+function restartWorkout() {
+  // Stop camera
+  if (animFrameId) cancelAnimationFrame(animFrameId);
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(t => t.stop());
+    video.srcObject = null;
+  }
+  detector = null;
+  currentExIdx = 0;
+  counts = { squat: 0, pushup: 0, pullup: 0 };
+  isDown = false;
+  phase = 'neutral';
+
+  // Reset UI
+  document.getElementById('exName').textContent = 'SQUAT';
+  document.getElementById('exName').className   = 'ex-name squat';
+  document.getElementById('repCurrent').textContent = '0';
+  document.getElementById('repTotal').textContent   = '100';
+  document.getElementById('progFill').style.width   = '0%';
+  document.getElementById('progPct').textContent    = '0% complete';
+  document.getElementById('progFill').className     = 'prog-bar-fill';
+  ['rowSquat','rowPushup','rowPullup'].forEach(id => {
+    const row = document.getElementById(id);
+    row.classList.remove('active-ex','done-ex');
+  });
+  document.getElementById('rowSquat').classList.add('active-ex');
+  document.getElementById('countSquat').textContent  = '0 / 100';
+  document.getElementById('countPushup').textContent = '0 / 50';
+  document.getElementById('countPullup').textContent = '0 / 50';
+  document.getElementById('camLoading').style.display = 'flex';
+  document.getElementById('statusPill').textContent  = 'STANDBY';
+  document.getElementById('statusPill').classList.remove('active');
+
+  showScreen('intro');
+}
+
+// Init
+showScreen('intro');
+</script>
+</body>
+</html>
